@@ -1,0 +1,1 @@
+# 43-Optymalizacja-i-tuning-zapyta-MS-SQL-Server-ALX
