@@ -62,3 +62,162 @@ SELECT id, ModifiedDate FROM AllData WHERE Country = 'Germany'
 SELECT * FROM AllData 
 WITH (INDEX ([IDX_NCL_AllData_Country])) 
 WHERE Country = 'Germany'
+
+set statistics io on
+
+SELECT Country, COUNT(*)
+FROM AllData
+GROUP BY Country
+
+CREATE NONCLUSTERED INDEX IDX_NCL_AllData_City ON AllData (City)
+
+
+SELECT * FROM sys.indexes WHERE object_id = OBJECT_ID('AllData')
+
+
+SELECT City, COUNT(*)
+FROM AllData
+GROUP BY City
+ORDER BY count(*) DESC
+
+SELECT City, COUNT(*)
+FROM AllData
+GROUP BY City
+ORDER BY City DESC
+
+--opłacalność indeksu
+SELECT ID, FirstName, LastName 
+FROM AllData 
+WHERE City = 'Dresden'
+
+SELECT ID, FirstName, LastName 
+FROM AllData 
+WHERE City = 'Paris'
+
+SELECT ID, FirstName, LastName 
+FROM AllData WITH (INDEX (IDX_NCL_AllData_City))
+WHERE City = 'Paris'
+
+SELECT Country 
+FROM AllData 
+WHERE City = 'Chula Vista'
+
+/*
+	NONCLUSTERED INDEX
+	INCLUDE
+	
+	Jeśli kolumna nie znajduje się w WHERE/JOIN/GROUP BY/ORDER BY, ale tylko na liście kolumn w klauzuli SELECT, 
+	używasz INCLUDE.
+
+	Klauzula INCLUDE dodaje dane na najniższym poziomie/liściu, 
+	a nie w drzewie indeksu. Powoduje to, że indeks jest mniejszy, ponieważ nie jest częścią drzewa
+
+	Kolumny INCLUDE nie są kluczowymi kolumnami w indeksie, więc nie są uporządkowane. 
+	Oznacza to, że tak naprawdę nie jest przydatny do predykatów, sortowania itp., 
+	Jak wspomniałem powyżej. Jednak może to być przydatne, jeśli masz wyszukiwanie resztkowe w kilku wierszach 
+	z kluczowych kolumn
+*/
+
+CREATE NONCLUSTERED INDEX IDX_NCL_AllData_City ON AllData (City)
+INCLUDE (Firstname, Lastname)
+WITH DROP_EXISTING 
+GO
+
+SELECT ID, FirstName, LastName 
+FROM AllData 
+WHERE City = 'Paris'
+
+SELECT ID, FirstName, LastName, ModifiedDate
+FROM AllData 
+WHERE City = 'Paris'
+
+
+SELECT ID, FirstName, LastName 
+FROM AllData 
+WHERE City = 'Paris'
+ORDER BY Lastname, FirstName
+
+--wielokolumnowy indeks
+CREATE NONCLUSTERED INDEX IDX_NCL_AllData_City 
+ON AllData (City, Lastname, Firstname)
+WITH DROP_EXISTING 
+GO
+
+SELECT ID, FirstName, LastName 
+FROM AllData 
+WHERE City = 'Paris'
+order by LastName
+
+SELECT ID, FirstName, LastName 
+FROM AllData 
+WHERE City = 'Paris'
+order by FirstName
+
+SELECT ID, FirstName, LastName 
+FROM AllData 
+WHERE City in ('Paris', 'Dresden')
+order by LastName
+
+SELECT ID, FirstName, LastName 
+FROM AllData 
+WHERE City = 'Paris'
+ORDER BY Lastname, FirstName
+
+SELECT ID, FirstName, LastName 
+FROM AllData 
+WHERE City = 'Paris'
+ORDER BY Lastname, FirstName DESC
+
+/*
+	Kolejnosć kolumn w kluczu indeksu	
+*/
+
+CREATE UNIQUE CLUSTERED INDEX IDX_CL_AllData_ID ON AllData (ID)
+GO
+
+CREATE NONCLUSTERED INDEX IDX_NCL_AllData_Lastname_Firstname ON AllData (Lastname, Firstname)
+
+SELECT * FROM AllData
+WHERE LastName = 'Henderson' AND FirstName = 'Benjamin'
+
+SELECT * FROM AllData
+WHERE FirstName = 'Benjamin' AND LastName = 'Henderson'
+
+SELECT * FROM AllData
+WHERE LastName = 'Henderson' AND FirstName LIKE 'B%'
+
+
+SELECT * FROM AllData
+WHERE LastName = 'Henderson' 
+
+SELECT * FROM AllData
+WHERE FirstName = 'Benjamin'
+
+SELECT * FROM AllData
+WHERE LastName = 'Henderson' 
+ORDER BY FirstName
+
+SELECT * FROM AllData
+WHERE LastName = 'Henderson' AND FirstName IN ('Cesar', 'Benjamin')
+
+
+/*
+	RID LOOKUP vs KEY LOOKUP
+	
+*/
+
+CREATE CLUSTERED INDEX IDX_CL_AllData_ID ON AllData (ID)
+GO
+
+CREATE NONCLUSTERED INDEX IDX_NCL_AllData_City ON AllData (City)
+GO
+
+SELECT ID, FirstName, LastName
+FROM AllData 
+WHERE City = 'Dresden'
+
+DROP INDEX IDX_CL_AllData_ID ON AllData
+
+SELECT ID, FirstName, LastName
+FROM AllData 
+WHERE City = 'Dresden'
