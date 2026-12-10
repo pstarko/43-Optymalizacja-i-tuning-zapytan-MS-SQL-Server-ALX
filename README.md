@@ -1,1 +1,1 @@
-# 43-Optymalizacja-i-tuning-zapyta-MS-SQL-Server-ALX
+# 43-Optymalizacja-i-tuning-zapytan-MS-SQL-Server-ALX
