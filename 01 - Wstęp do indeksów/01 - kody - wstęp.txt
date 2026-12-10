@@ -1,0 +1,136 @@
+/*
+	Sterta vs indeks klastrowy
+*/
+
+--logical reads 696
+SELECT * FROM AllData
+
+SELECT * FROM AllData 
+order by ModifiedDate
+
+SELECT distinct city FROM AllData 
+
+SELECT FirstName FROM AllData
+union
+SELECT firstname FROM Person.Person 
+
+SELECT FirstName FROM AllData
+union all
+SELECT firstname FROM Person.Person 
+
+--użycie funkcji
+CREATE or alter FUNCTION par_fun
+(	
+	@val int
+)
+RETURNS numeric
+AS
+begin
+	declare @result numeric
+	select @result = sum(unitPrice) 
+	from Sales.SalesOrderDetail
+	where SalesOrderDetailID = @val
+	return @result
+end
+GO
+
+select 
+	top 1000
+	SalesOrderDetailID,
+	dbo.par_fun(SalesOrderDetailID)
+	from Sales.SalesOrderDetail
+
+
+select 
+	top 1000
+	SalesOrderDetailID,
+	sum(unitPrice) over (partition by salesorderdetailid) as suma
+	from Sales.SalesOrderDetail
+
+/*
+	HEAP
+*/
+EXEC sp_spaceused 'AllData'
+
+
+SELECT * FROM sys.indexes WHERE object_id = OBJECT_ID('AllData')
+
+SELECT * FROM AllData WHERE FirstName = 'Eric'
+
+SELECT * FROM AllData WHERE Country = 'Germany'
+
+SELECT * FROM AllData WHERE ID = 1667
+
+SELECT * FROM AllData ORDER BY ID
+
+/*
+	CLUSTERED INDEX	
+*/
+
+CREATE CLUSTERED INDEX IDX_CL_AllData_ID ON AllData (ID)
+
+SELECT * FROM AllData WHERE ID = 1667
+
+SELECT * FROM sys.indexes WHERE object_id = OBJECT_ID('AllData')
+
+
+
+SELECT * FROM AllData
+
+SELECT * FROM AllData ORDER BY ID 
+
+SELECT * FROM AllData WHERE FirstName = 'Eric'
+
+SELECT * FROM AllData WHERE Country = 'Germany'
+
+
+--fragmentacja
+update AllData set  LastName = 'xxx'
+
+ALTER INDEX IDX_CL_AllData_ID ON AllData REBUILD
+
+SELECT * FROM sys.indexes WHERE object_id = OBJECT_ID('AllData')
+
+--640 -> 770 -> 642
+--18774
+
+select 18774*0.2 -> --3800
+
+update AllData set  LastName = 'xxx4' where id < 3800
+
+SELECT * FROM AllData
+
+EXEC sp_spaceused 'AllData'
+
+
+--ignore duplicate key
+SELECT * FROM sys.indexes WHERE object_id = OBJECT_ID('AllData')
+
+SELECT TOP 6 ID, FirstName, LastName INTO AllData2
+FROM AllData ORDER BY ID desc
+
+select * from AllData2
+
+CREATE UNIQUE CLUSTERED INDEX IDX_CL_AllData2_ID ON AllData2 (ID)
+
+INSERT INTO AllData2 (ID, FirstName, LastName) VALUES 
+	('1', 'Kevin', 'Sullivan'),
+	('2', 'David', 'King'),
+	('3', 'Margie', 'Shoop'),
+	('18769', 'Annik', 'Stahl')
+
+CREATE UNIQUE CLUSTERED INDEX IDX_CL_AllData2_ID ON AllData2 (ID) 
+WITH (DROP_EXISTING = ON, IGNORE_DUP_KEY = ON)
+
+SELECT * FROM sys.indexes WHERE object_id = OBJECT_ID('AllData2')
+
+
+
+
+
+
+
+
+
+
+
