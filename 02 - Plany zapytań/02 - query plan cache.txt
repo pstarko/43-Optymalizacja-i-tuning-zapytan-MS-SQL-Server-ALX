@@ -1,0 +1,72 @@
+--query plan cache
+
+SELECT * FROM sys.dm_exec_cached_plans
+
+dbcc freeproccache
+
+SELECT cp.refcounts --liczba obiektów w pamięci podręcznej, które odnoszą się do określonego planu
+	, cp.usecounts --ile razy konkretny plan był wyszukiwany, ale niekoniecznie używany
+	, cp.size_in_bytes --rozmiar w bajtach
+	, cp.cacheobjtype --jeden z dostępnych typów planów
+	, cp.objtype --typ obiektu planu zapytań
+	, cp.plan_handle --adres do wykorzystania przy dynamicznych zapytaniach
+FROM sys.dm_exec_cached_plans AS cp
+
+--plany zapytań z których baz danych zajmują miejsce w buffer pool
+SELECT 
+	dbs.name AS database_name,
+	cplan.refcounts, usecounts, size_in_bytes/1024 AS size_in_KB, cacheobjtype, objtype, 
+	qtext.text,
+	qplan.query_plan
+FROM sys.dm_exec_cached_plans cplan
+CROSS APPLY sys.dm_exec_sql_text(plan_handle) AS qtext
+CROSS APPLY sys.dm_exec_query_plan(cplan.plan_handle) AS qplan
+JOIN sys.databases AS dbs ON dbs.database_id = qtext.dbid
+
+select * from alldata
+
+
+dbcc freeproccache
+
+SELECT Color, COUNT(*) FROM Production.Product GROUP BY Color
+GO
+SELECT Color, COUNT(*) FROM Production.Product GROUP BY Color
+GO
+SELECT Color, COUNT(*) FROM Production.Product GROUP BY Color
+GO
+SELECT Color, COUNT(*) FROM Production.Product GROUP BY Color
+
+SELECT 
+	dbs.name AS database_name,
+	cplan.refcounts, usecounts, size_in_bytes/1024 AS size_in_KB, cacheobjtype, objtype, 
+	qtext.text,
+	qplan.query_plan
+FROM sys.dm_exec_cached_plans cplan
+CROSS APPLY sys.dm_exec_sql_text(plan_handle) AS qtext
+CROSS APPLY sys.dm_exec_query_plan(cplan.plan_handle) AS qplan
+JOIN sys.databases AS dbs ON dbs.database_id = qtext.dbid
+WHERE qtext.text LIKE '%Color%'
+
+-->Serwer -> Propertis -> Advanced -> Optimize for Ad Hoc Workloads 
+--(wrzuca do cache dopiero od 2 uruchomienia zapytania)
+
+SELECT Color, COUNT(*) 
+FROM Production.Product 
+GROUP BY Color
+
+/* Czyszczene planu zapytań */
+-- dla całej instancji
+DBCC FREEPROCCACHE
+
+-- pojedynczy plan
+SELECT text, plan_handle, * FROM sys.dm_exec_query_stats AS qstats
+CROSS APPLY sys.dm_exec_sql_text(qstats.plan_handle) AS qtext
+WHERE qtext.text LIKE '%Color%'
+
+DBCC FREEPROCCACHE (0x06000600CE0D620C000916E65102000001000000000000000000000000000000000000000000000000000000)
+
+ALTER DATABASE SCOPED CONFIGURATION CLEAR PROCEDURE_CACHE
+GO
+
+
+
