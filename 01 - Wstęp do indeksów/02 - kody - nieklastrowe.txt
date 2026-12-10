@@ -1,0 +1,64 @@
+/* NonClustered */
+
+
+select * into alldata_test from AllData
+
+EXEC sp_spaceused 'alldata_test'
+
+--alldata_test	18774               	5576 KB	5448 KB	8 KB	120 KB
+
+create unique clustered index idx on alldata_test(id)
+
+update alldata_test set LastName = CONCAT(lastname, '_')
+
+--alldata_test	18774               	10376 KB	10296 KB	48 KB	32 KB
+
+alter table alldata_test rebuild 
+
+--alldata_test	18774               	5256 KB	5184 KB	32 KB	40 KB
+
+create nonclustered index idx2 on alldata_test(country)
+
+update alldata_test set LastName = CONCAT(lastname, '_') 
+
+update alldata_test set country = CONCAT(country, '_')
+
+alter table alldata_test rebuild
+
+ALTER INDEX idx2 ON alldata_test REBUILD
+
+drop table alldata_test
+
+--
+
+/*
+	NONCLUSTERED INDEX
+	
+*/
+
+CREATE UNIQUE CLUSTERED INDEX IDX_CL_AllData_ID ON AllData (ID)
+
+CREATE NONCLUSTERED INDEX IDX_NCL_AllData_Country ON AllData (Country)
+
+EXEC sp_spaceused 'AllData'
+
+SELECT * FROM AllData -- 648
+
+SELECT * FROM AllData WHERE FirstName = 'Eric' --648
+
+SELECT * FROM AllData WHERE Country = 'Germany'
+
+SELECT * FROM AllData WHERE ID = 1771
+
+--9
+SELECT count(*) FROM AllData WHERE Country = 'Germany'
+
+SELECT count(Title) FROM AllData WHERE Country = 'Germany'
+
+
+SELECT id, ModifiedDate FROM AllData WHERE Country = 'Germany'
+
+--hint
+SELECT * FROM AllData 
+WITH (INDEX ([IDX_NCL_AllData_Country])) 
+WHERE Country = 'Germany'
