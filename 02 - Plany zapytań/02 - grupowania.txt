@@ -1,0 +1,60 @@
+--Operatory grupowania
+
+/* Stream Aggregate */
+
+
+SELECT COUNT(*)
+FROM Production.Product
+
+--0,031
+SELECT Color, COUNT(*)
+FROM Production.Product
+GROUP BY Color
+
+CREATE INDEX IDX_Product_Color ON Production.Product (Color)
+
+--0,004
+SELECT Color, COUNT(*)
+FROM Production.Product
+GROUP BY Color
+
+
+DROP INDEX IDX_Product_Color ON Production.Product
+
+SELECT SalesOrderID, AVG(UnitPrice), sum(unitPrice)/count(*)
+FROM Sales.SalesOrderDetail
+GROUP BY SalesOrderID
+
+/* Hash Match (Aggregate) */
+
+SELECT ProductID, AVG(UnitPrice)
+FROM Sales.SalesOrderDetail
+GROUP BY ProductID
+
+CREATE INDEX IDX_SalesOrderDetail_ProductID ON Sales.SalesOrderDetail (ProductID) INCLUDE(UnitPrice)
+
+SELECT ProductID, AVG(UnitPrice)
+FROM Sales.SalesOrderDetail
+GROUP BY ProductID
+
+DROP INDEX IDX_SalesOrderDetail_ProductID ON Sales.SalesOrderDetail
+
+
+/*	 
+	Usuwanie duplikatów
+*/
+
+
+SELECT ProductID
+FROM Sales.SalesOrderDetail
+GROUP BY ProductID
+
+SELECT DISTINCT ProductID
+FROM Sales.SalesOrderDetail
+
+-- Distinct Sort
+SELECT Color
+FROM Production.Product
+GROUP BY Color
+
+
