@@ -129,6 +129,44 @@ SELECT * FROM sys.indexes WHERE object_id = OBJECT_ID('AllData2')
 
 
 
+/*
+	PRIMARY KEY = indeks unikalny (klastrowy) 
+	
+*/
+ALTER TABLE AllData ADD CONSTRAINT PK_AllData PRIMARY KEY(ID)
+
+
+/*
+	HEAP vs CLUSTERED INDEX
+	
+*/
+
+
+drop table AllData_heap
+drop table AllData_ci
+
+SELECT * FROM AllData
+
+SELECT * INTO AllData_heap
+FROM AllData WHERE 1=2
+
+SELECT * INTO AllData_ci
+FROM AllData WHERE 1=2
+
+CREATE UNIQUE CLUSTERED INDEX IDX_CL_AllData_ID ON AllData_ci (ID)
+GO
+
+INSERT INTO AllData_heap
+SELECT * FROM AllData
+
+INSERT INTO AllData_ci
+SELECT * FROM AllData
+
+drop table AllData_heap
+drop table AllData_ci
+
+
+
 
 
 
