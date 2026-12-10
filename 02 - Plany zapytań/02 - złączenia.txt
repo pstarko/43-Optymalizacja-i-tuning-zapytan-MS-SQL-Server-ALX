@@ -1,0 +1,116 @@
+---Plany zapytań
+
+
+Select * from alldata
+
+
+select
+	*
+	from Sales.SalesOrderHeader sh 
+		join Sales.SalesOrderDetail sd on sh.SalesOrderID = sd.SalesOrderID
+where sd.LineTotal > 10000
+
+
+-- Table scan
+SELECT * FROM AllData
+
+
+ALTER TABLE AllData ADD CONSTRAINT PK_AllData PRIMARY KEY (ID)
+
+-- Clustered index scan
+SELECT * FROM AllData
+
+CREATE NONCLUSTERED INDEX IDX_NCL_AllData_City ON AllData (City)
+GO
+
+-- Index Scan (NonClustered)
+SELECT City FROM AllData
+
+-- Clustered Index Seek
+SELECT * FROM AllData WHERE ID = 99
+
+-- Index Seek
+SELECT ID FROM AllData WHERE City = 'London'
+
+-- Key Lookup
+SELECT ID, EmailAddress FROM AllData WHERE City = 'Dresden'
+
+
+
+ALTER TABLE AllData DROP CONSTRAINT PK_AllData
+
+
+
+-- RID Lookup
+SELECT ID, EmailAddress FROM AllData WHERE City = 'Dresden'
+
+ALTER TABLE AllData ADD CONSTRAINT PK_AllData PRIMARY KEY (ID)
+
+
+/*	 
+	Złączenia danych
+*/
+SELECT * FROM Sales.SalesOrderHeader
+
+SELECT * FROM Sales.SalesOrderDetail
+
+/*  Nested Loops  */
+SELECT 
+	soh.SalesOrderID, soh.OrderDate, soh.CustomerID,
+	sod.ProductID, sod.OrderQty, sod.UnitPrice
+FROM Sales.SalesOrderHeader AS soh
+JOIN Sales.SalesOrderDetail  AS sod ON soh.SalesOrderID = sod.SalesOrderID
+WHERE soh.SalesOrderID IN (43659, 43660, 43661)
+
+
+SELECT 	
+	soh.SalesOrderID, soh.OrderDate, soh.CustomerID,
+	sod.ProductID, sod.OrderQty, sod.UnitPrice
+FROM Sales.SalesOrderDetail  AS sod
+JOIN Sales.SalesOrderHeader AS soh ON soh.SalesOrderID = sod.SalesOrderID
+WHERE soh.SalesOrderID  IN (43659, 43660, 43661)
+
+
+
+-- Nested Loops bez JOIN
+SELECT * FROM Sales.SalesOrderHeader 
+WHERE CustomerID = 28888
+
+
+/*  Merge Join  */
+
+SELECT 	c.*
+FROM Sales.Customer AS c
+JOIN Sales.SalesOrderHeader AS soh ON soh.CustomerID = c.CustomerID
+
+ALTER INDEX IX_SalesOrderHeader_CustomerID ON Sales.SalesOrderHeader DISABLE
+
+ALTER INDEX IX_SalesOrderHeader_CustomerID ON Sales.SalesOrderHeader REBUILD
+
+SELECT 
+	soh.SalesOrderID, soh.OrderDate, soh.CustomerID,
+	sod.ProductID, sod.OrderQty, sod.UnitPrice
+FROM Sales.SalesOrderHeader AS soh
+JOIN Sales.SalesOrderDetail  AS sod ON soh.SalesOrderID = sod.SalesOrderID
+WHERE soh.SalesOrderID IN (43659, 43660, 43661)
+OPTION (HASH JOIN)
+
+
+/*  Hash Match (Join)  */
+
+
+-- Hash Match (Inner Join)
+-- tworzona jest tabela haszująca dla mniejszej tabeli (w bazie tempdb)
+-- potrafi być bardzo wydajny w przypadku dwóch bardzo dużych tabel
+
+
+SELECT pp.ProductID, pp.Name, ps.Name
+FROM Production.Product pp
+JOIN Production.ProductSubcategory ps
+ON ps.ProductSubcategoryID = pp.ProductSubcategoryID
+
+-- pomijanie złączenia
+SELECT pp.*
+FROM Production.Product pp
+LEFT JOIN Production.ProductSubcategory ps
+ON ps.ProductSubcategoryID = pp.ProductSubcategoryID
