@@ -35,4 +35,4 @@ Przed szkoleniem zainstaluj:
 
 
 ```bash
-git clone https://github.com/pstarko/30-SQL-Server-analiza-SII.git
+git clone https://github.com/pstarko/43-Optymalizacja-i-tuning-zapyta-MS-SQL-Server-ALX.git
