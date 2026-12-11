@@ -1,0 +1,138 @@
+--Aktualizacja statystyk
+
+CREATE CLUSTERED INDEX IDX_CL_AllData_ID ON AllData (ID)
+GO
+
+CREATE NONCLUSTERED INDEX IDX_NCL_AllData_City ON AllData (City)
+GO
+
+SELECT * FROM sys.stats WHERE object_id = object_id('AllData')
+
+DBCC SHOW_STATISTICS ('AllData', IDX_NCL_AllData_City)
+
+--kolumna modification_counter - liczba modyfikacji wiersza od ostatniej aktualizacji statystyk
+SELECT sp.stats_id, 
+       name,  
+       last_updated, 
+       rows, 
+       rows_sampled, 
+       steps,
+       modification_counter
+FROM sys.stats AS stat
+CROSS APPLY sys.dm_db_stats_properties(stat.object_id, stat.stats_id) AS sp
+WHERE stat.object_id = OBJECT_ID('AllData')
+
+-- przebudowa zmienia statystyki
+ALTER INDEX IDX_NCL_AllData_City ON AllData REBUILD 
+
+-- przebudowa zmienia statystyki
+ALTER INDEX IDX_NCL_AllData_City ON AllData REBUILD 
+
+/*
+	Automatyczna aktualizacja statystyk
+
+*/
+
+select count(*) from alldata
+--37548
+
+CREATE CLUSTERED INDEX IDX_CL_AllData_ID ON AllData (ID)
+GO
+
+-- statystyki indeksu
+CREATE INDEX IDX_CL_AllData_City ON AllData (City)
+GO
+
+-- statystyki automatyczne
+SELECT * FROM AllData WHERE LastName = 'Ford'
+
+-- statystyki kolumny
+CREATE STATISTICS stat_AllData_Firstname
+ON AllData (Firstname)  
+
+SELECT sp.stats_id, 
+       name,  
+       last_updated, 
+       rows, 
+       rows_sampled, 
+       steps, 
+       unfiltered_rows, 
+       modification_counter
+FROM sys.stats AS stat
+CROSS APPLY sys.dm_db_stats_properties(stat.object_id, stat.stats_id) AS sp
+WHERE stat.object_id = OBJECT_ID('AllData')
+
+
+select 500 + (0.2 * 37548), sqrt(1000 * 37548)
+--6127.64228720966
+
+UPDATE TOP (7000) AllData
+SET City = CONCAT(City, '_1'), FirstName = CONCAT(FirstName, '_1'), LastName = CONCAT(LastName, '_1')
+
+
+SELECT sp.stats_id, 
+       name,  
+       last_updated, 
+       rows, 
+       rows_sampled, 
+       steps, 
+       unfiltered_rows, 
+       modification_counter
+FROM sys.stats AS stat
+CROSS APPLY sys.dm_db_stats_properties(stat.object_id, stat.stats_id) AS sp
+WHERE stat.object_id = OBJECT_ID('AllData')
+
+SELECT * FROM AllData WHERE FirstName = ''
+
+
+SELECT * FROM AllData WHERE LastName = ''
+
+
+select 500 + (0.2 * 20000000), sqrt(1000 * 20000000)
+
+/*
+	Ręczna aktualizacja statystyk
+*/
+
+
+CREATE STATISTICS stat_AllData_Lastname
+ON AllData (Lastname)  
+
+-- aktualizacja wszystkich statystyk w tabeli AllData (próbka wierszy)
+UPDATE STATISTICS AllData
+
+-- aktualizacja statystyk kolumn (niezwiązane z indeksami)
+UPDATE STATISTICS AllData WITH COLUMNS
+
+-- aktualizacja statystyk indeksów
+UPDATE STATISTICS AllData WITH INDEX
+
+-- aktualizacja wybranych statystyk 
+UPDATE STATISTICS AllData [stat_AllData_Firstname]
+
+UPDATE STATISTICS AllData [stat_AllData_Firstname] WITH FULLSCAN
+
+
+-- aktualizuje statystyki, dla tabel w których zmienił się choć jeden wiersz
+EXEC sp_updatestats 
+
+
+
+/*
+	Statystyki filtrowane
+*/
+--E: 1914, A: 1914
+SELECT * FROM AllData WHERE Country = 'United Kingdom'
+
+--E: 420, A: 420
+SELECT * FROM AllData WHERE City = 'London' 
+
+--E: 134,104, A:420
+SELECT * FROM AllData WHERE Country = 'United Kingdom' AND City = 'London'
+
+CREATE STATISTICS stat_AllData_City_UK
+ON AllData (City)
+WHERE Country = 'United Kingdom'
+WITH FULLSCAN
+--E: 420
+
