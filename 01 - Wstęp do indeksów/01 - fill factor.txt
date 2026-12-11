@@ -1,0 +1,23 @@
+--FILL FACTOR
+
+set statistics io on
+
+--logical reads 696,
+SELECT * FROM AllData WHERE Country = 'France'
+
+SELECT * FROM sys.indexes WHERE object_id = OBJECT_ID('AllData')
+
+ALTER TABLE AllData ADD CONSTRAINT PK_AllData PRIMARY KEY (ID)
+GO
+
+--logical reads 648
+
+ALTER INDEX PK_AllData ON AllData
+REBUILD WITH (FILLFACTOR = 70)
+GO  
+
+--logical reads 890,
+--logical reads 890
+SELECT * FROM AllData WHERE Country = 'France_'
+
+update alldata set country = concat(country,'_')
