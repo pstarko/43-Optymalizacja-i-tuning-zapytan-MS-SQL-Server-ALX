@@ -1,0 +1,445 @@
+/* =====================================================================
+   DEADLOCKI W SQL SERVER 2025 – SKRYPT DEMO
+   ---------------------------------------------------------------------
+   Każdy przykład wymaga DWÓCH okien zapytań w SSMS (Sesja A i Sesja B).
+   Wykonuj kroki w podanej kolejności, zaznaczając fragmenty kodu.
+   Uruchamiaj tylko na środowisku testowym.
+
+   Spis treści:
+     0. Przygotowanie bazy
+     1. Klasyczny deadlock cykliczny (odwrotna kolejność dostępu)
+     2. Deadlock konwersji (S -> X przy REPEATABLE READ)
+     3. Deadlock przy UPSERT pod SERIALIZABLE (blokady zakresu)
+     4. Deadlock na key lookup (czytelnik vs pisarz)
+     5. Diagnostyka: system_health i graf deadlocka
+     6. Obsługa w kodzie: retry na błąd 1205
+     7. SQL Server 2025: RCSI + ADR + optimized locking
+   ===================================================================== */
+
+
+/* =====================================================================
+   0. PRZYGOTOWANIE BAZY
+   ===================================================================== */
+USE master;
+GO
+IF DB_ID(N'DeadlockDemo') IS NOT NULL
+BEGIN
+    ALTER DATABASE DeadlockDemo SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+    DROP DATABASE DeadlockDemo;
+END
+GO
+CREATE DATABASE DeadlockDemo;
+GO
+USE DeadlockDemo;
+GO
+-- Na start zachowanie "klasyczne": bez RCSI, bez optimized locking,
+-- żeby deadlocki dało się odtworzyć. Sprawdzenie:
+SELECT  name,
+        is_read_committed_snapshot_on,
+        is_accelerated_database_recovery_on,
+        DATABASEPROPERTYEX(name, 'IsOptimizedLockingOn') AS optimized_locking
+FROM sys.databases
+WHERE name = N'DeadlockDemo';
+GO
+
+CREATE TABLE dbo.Konta
+(
+    KontoId INT           NOT NULL CONSTRAINT PK_Konta PRIMARY KEY,
+    Wlasciciel NVARCHAR(50) NOT NULL,
+    Saldo   DECIMAL(12,2) NOT NULL
+);
+INSERT dbo.Konta VALUES (1, N'Anna', 1000), (2, N'Bartek', 1000);
+
+CREATE TABLE dbo.Magazyn
+(
+    ProduktId INT NOT NULL CONSTRAINT PK_Magazyn PRIMARY KEY,
+    Nazwa     NVARCHAR(50) NOT NULL,
+    Ilosc     INT NOT NULL
+);
+INSERT dbo.Magazyn VALUES (10, N'Klawiatura', 50), (20, N'Mysz', 80);
+
+CREATE TABLE dbo.Ustawienia
+(
+    Klucz   VARCHAR(50)   NOT NULL CONSTRAINT PK_Ustawienia PRIMARY KEY,
+    Wartosc NVARCHAR(200) NOT NULL
+);
+INSERT dbo.Ustawienia VALUES ('A_START', N'x'), ('Z_KONIEC', N'y');
+
+CREATE TABLE dbo.Zamowienia
+(
+    ZamowienieId INT IDENTITY CONSTRAINT PK_Zamowienia PRIMARY KEY,
+    KlientId     INT           NOT NULL,
+    Status       CHAR(1)       NOT NULL,   -- N = nowe, Z = zrealizowane, P = w przygotowaniu
+    Kwota        DECIMAL(12,2) NOT NULL,
+    Wypelnienie  CHAR(200)     NOT NULL DEFAULT ('x')
+);
+INSERT dbo.Zamowienia (KlientId, Status, Kwota)
+SELECT TOP (20000)
+       ABS(CHECKSUM(NEWID())) % 1000,
+       'Z',
+       ABS(CHECKSUM(NEWID())) % 5000
+FROM sys.all_objects a CROSS JOIN sys.all_objects b;
+
+UPDATE dbo.Zamowienia SET Status = 'N' WHERE ZamowienieId <= 20;
+
+-- Indeks NIEPOKRYWAJĄCY – celowo, pod przykład 4
+CREATE INDEX IX_Zamowienia_Status ON dbo.Zamowienia (Status);
+GO
+
+
+/* =====================================================================
+   1. KLASYCZNY DEADLOCK CYKLICZNY
+   ---------------------------------------------------------------------
+   Dwa przelewy: A->B oraz B->A. Każda transakcja blokuje (X) pierwszy
+   wiersz, a potem czeka na wiersz trzymany przez drugą.
+   Optimized locking NIE usuwa tego typu deadlocka – konflikt dotyczy
+   tych samych wierszy modyfikowanych w odwrotnej kolejności.
+   ===================================================================== */
+
+-- ---------- SESJA A, krok 1 ----------
+USE DeadlockDemo;
+BEGIN TRAN;
+    UPDATE dbo.Konta SET Saldo = Saldo - 100 WHERE KontoId = 1;  -- X na koncie 1
+
+-- ---------- SESJA B, krok 2 ----------
+USE DeadlockDemo;
+BEGIN TRAN;
+    UPDATE dbo.Konta SET Saldo = Saldo - 50 WHERE KontoId = 2;   -- X na koncie 2
+
+-- ---------- SESJA A, krok 3 ----------
+    UPDATE dbo.Konta SET Saldo = Saldo + 100 WHERE KontoId = 2;  -- czeka na B...
+
+-- ---------- SESJA B, krok 4 ----------
+    UPDATE dbo.Konta SET Saldo = Saldo + 50 WHERE KontoId = 1;   -- cykl -> DEADLOCK
+-- Jedna z sesji dostanie: Msg 1205 ... was chosen as the deadlock victim.
+
+-- ---------- Sprzątanie w ocalałej sesji ----------
+IF @@TRANCOUNT > 0 ROLLBACK;
+GO
+
+/* ---------- ROZWIĄZANIE 1: stała kolejność dostępu ----------
+   Zasada: zawsze blokuj zasoby w tej samej kolejności (np. rosnące ID).
+   Najprościej – jedna instrukcja UPDATE dla obu kont: silnik przechodzi
+   indeks w tym samym porządku w każdej sesji.                          */
+CREATE OR ALTER PROCEDURE dbo.Przelew
+    @Z     INT,
+    @Do    INT,
+    @Kwota DECIMAL(12,2)
+AS
+BEGIN
+    SET NOCOUNT, XACT_ABORT ON;
+
+    BEGIN TRAN;
+        UPDATE dbo.Konta
+        SET Saldo = Saldo + CASE KontoId WHEN @Z  THEN -@Kwota
+                                         WHEN @Do THEN  @Kwota END
+        WHERE KontoId IN (@Z, @Do);
+
+        IF EXISTS (SELECT 1 FROM dbo.Konta WHERE KontoId = @Z AND Saldo < 0)
+            THROW 50001, N'Brak środków na koncie źródłowym.', 1;
+    COMMIT;
+END
+GO
+-- Alternatywa przy osobnych instrukcjach: najpierw konto o niższym ID,
+-- potem o wyższym – niezależnie od kierunku przelewu.
+EXEC dbo.Przelew @Z = 1, @Do = 2, @Kwota = 100;
+EXEC dbo.Przelew @Z = 2, @Do = 1, @Kwota = 100;
+GO
+
+
+/* =====================================================================
+   2. DEADLOCK KONWERSJI (S -> X)
+   ---------------------------------------------------------------------
+   Wzorzec "przeczytaj, sprawdź, zaktualizuj" pod REPEATABLE READ
+   (lub SERIALIZABLE). Obie sesje trzymają S na tym samym wierszu
+   i obie chcą skonwertować je na X. Żadna nie ustąpi.
+   ===================================================================== */
+
+-- ---------- SESJA A, krok 1 ----------
+SET TRANSACTION ISOLATION LEVEL REPEATABLE READ;
+BEGIN TRAN;
+    SELECT Ilosc FROM dbo.Magazyn WHERE ProduktId = 10;   -- S trzymane do końca transakcji
+
+-- ---------- SESJA B, krok 2 ----------
+SET TRANSACTION ISOLATION LEVEL REPEATABLE READ;
+BEGIN TRAN;
+    SELECT Ilosc FROM dbo.Magazyn WHERE ProduktId = 10;   -- S (zgodne z S sesji A)
+
+-- ---------- SESJA A, krok 3 ----------
+    UPDATE dbo.Magazyn SET Ilosc = Ilosc - 5 WHERE ProduktId = 10;  -- chce X, czeka na B
+
+-- ---------- SESJA B, krok 4 ----------
+    UPDATE dbo.Magazyn SET Ilosc = Ilosc - 3 WHERE ProduktId = 10;  -- DEADLOCK
+
+-- ---------- Sprzątanie ----------
+IF @@TRANCOUNT > 0 ROLLBACK;
+SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
+GO
+
+/* ---------- ROZWIĄZANIE 2a: UPDLOCK przy odczycie ----------
+   Blokada U jest zgodna z S, ale NIE z inną U – druga sesja poczeka
+   już przy SELECT, zamiast wejść w cykl.                               */
+BEGIN TRAN;
+    DECLARE @ilosc INT;
+    SELECT @ilosc = Ilosc
+    FROM dbo.Magazyn WITH (UPDLOCK, ROWLOCK)
+    WHERE ProduktId = 10;
+
+    IF @ilosc >= 5
+        UPDATE dbo.Magazyn SET Ilosc = Ilosc - 5 WHERE ProduktId = 10;
+COMMIT;
+GO
+
+/* ---------- ROZWIĄZANIE 2b (najlepsze): jedna atomowa instrukcja ----------
+   Warunek biznesowy w WHERE, wynik przez OUTPUT. Brak okna między
+   odczytem a zapisem = brak deadlocka i brak race condition.           */
+DECLARE @wynik TABLE (NowaIlosc INT);
+
+UPDATE dbo.Magazyn
+SET Ilosc = Ilosc - 5
+OUTPUT inserted.Ilosc INTO @wynik
+WHERE ProduktId = 10
+  AND Ilosc >= 5;
+
+IF @@ROWCOUNT = 0
+    PRINT N'Za mało towaru – rezerwacja odrzucona.';
+SELECT * FROM @wynik;
+GO
+
+
+/* =====================================================================
+   3. DEADLOCK PRZY UPSERT POD SERIALIZABLE
+   ---------------------------------------------------------------------
+   "IF NOT EXISTS ... INSERT" w SERIALIZABLE. Obie sesje biorą RangeS-S
+   na tej samej "luce" w indeksie, potem obie próbują wstawić
+   (RangeI-N), co jest niezgodne z RangeS-S drugiej sesji.
+   ===================================================================== */
+
+-- ---------- SESJA A, krok 1 ----------
+SET TRANSACTION ISOLATION LEVEL SERIALIZABLE;
+BEGIN TRAN;
+    SELECT 1 FROM dbo.Ustawienia WHERE Klucz = 'M_TRYB';   -- brak wiersza, RangeS-S na luce
+
+-- ---------- SESJA B, krok 2 ----------
+SET TRANSACTION ISOLATION LEVEL SERIALIZABLE;
+BEGIN TRAN;
+    SELECT 1 FROM dbo.Ustawienia WHERE Klucz = 'M_TRYB';   -- RangeS-S (zgodne)
+
+-- ---------- SESJA A, krok 3 ----------
+    INSERT dbo.Ustawienia VALUES ('M_TRYB', N'A');         -- czeka na B
+
+-- ---------- SESJA B, krok 4 ----------
+    INSERT dbo.Ustawienia VALUES ('M_TRYB', N'B');         -- DEADLOCK
+
+-- ---------- Sprzątanie ----------
+IF @@TRANCOUNT > 0 ROLLBACK;
+SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
+GO
+
+/* ---------- ROZWIĄZANIE 3: UPDATE, a gdy 0 wierszy – INSERT,
+   z UPDLOCK + HOLDLOCK (HOLDLOCK = SERIALIZABLE tylko dla tej tabeli).
+   Druga sesja czeka na zakresie od razu, cyklu nie ma.
+   Unikaj MERGE jako "magicznego" upserta – bez HOLDLOCK ma ten sam
+   problem (race condition / deadlock).                                  */
+CREATE OR ALTER PROCEDURE dbo.UstawWartosc
+    @Klucz   VARCHAR(50),
+    @Wartosc NVARCHAR(200)
+AS
+BEGIN
+    SET NOCOUNT, XACT_ABORT ON;
+
+    BEGIN TRAN;
+        UPDATE dbo.Ustawienia WITH (UPDLOCK, HOLDLOCK)
+        SET Wartosc = @Wartosc
+        WHERE Klucz = @Klucz;
+
+        IF @@ROWCOUNT = 0
+            INSERT dbo.Ustawienia (Klucz, Wartosc) VALUES (@Klucz, @Wartosc);
+    COMMIT;
+END
+GO
+EXEC dbo.UstawWartosc 'M_TRYB', N'produkcja';
+GO
+
+
+/* =====================================================================
+   4. DEADLOCK NA KEY LOOKUP (czytelnik vs pisarz)
+   ---------------------------------------------------------------------
+   Czytelnik:  seek po IX_Zamowienia_Status (S na kluczu NC)
+               -> key lookup do indeksu klastrowego (S na kluczu CL)
+   Pisarz:     UPDATE po PK (X na kluczu CL)
+               -> zmiana kolumny Status, więc X na kluczu NC
+   Kolejność blokowania jest ODWROTNA => deadlock "z niczego",
+   chociaż w kodzie aplikacji nie ma żadnych jawnych transakcji.
+   Uruchom obie pętle jednocześnie (READ COMMITTED bez RCSI).
+   ===================================================================== */
+
+-- ---------- SESJA A: czytelnik ----------
+USE DeadlockDemo;
+SET NOCOUNT ON;
+DECLARE @i INT = 0, @suma DECIMAL(14,2);
+WHILE @i < 50000
+BEGIN
+    SELECT @suma = SUM(Kwota)
+    FROM dbo.Zamowienia WITH (INDEX(IX_Zamowienia_Status))  -- hint tylko dla powtarzalności demo
+    WHERE Status = 'N';
+    SET @i += 1;
+END
+
+-- ---------- SESJA B: pisarz (uruchom zaraz po A) ----------
+USE DeadlockDemo;
+SET NOCOUNT ON;
+DECLARE @j INT = 0;
+WHILE @j < 50000
+BEGIN
+    UPDATE dbo.Zamowienia
+    SET Status = CASE Status WHEN 'N' THEN 'P' ELSE 'N' END
+    WHERE ZamowienieId = 1;
+    SET @j += 1;
+END
+-- Po kilku sekundach jedna z pętli zakończy się błędem 1205.
+GO
+
+/* ---------- ROZWIĄZANIE 4a: indeks pokrywający ----------
+   Brak key lookup = czytelnik dotyka tylko jednego indeksu.            */
+CREATE INDEX IX_Zamowienia_Status ON dbo.Zamowienia (Status)
+    INCLUDE (Kwota)
+    WITH (DROP_EXISTING = ON);
+GO
+/* ---------- ROZWIĄZANIE 4b: RCSI ----------
+   Czytelnicy w READ COMMITTED czytają wersje wierszy i nie biorą S.
+   Rozwiązuje całą klasę deadlocków czytelnik/pisarz – patrz sekcja 7. */
+
+
+/* =====================================================================
+   5. DIAGNOSTYKA – GRAFY DEADLOCKÓW Z system_health
+   ---------------------------------------------------------------------
+   Sesja Extended Events system_health jest włączona domyślnie
+   i zapisuje zdarzenie xml_deadlock_report. Nie potrzebujesz
+   trace flag 1204/1222.
+   ===================================================================== */
+WITH zdarzenia AS
+(
+    SELECT CAST(event_data AS XML) AS ev
+    FROM sys.fn_xe_file_target_read_file(N'system_health*.xel', NULL, NULL, NULL)
+    WHERE object_name = N'xml_deadlock_report'
+)
+SELECT
+    ev.value('(event/@timestamp)[1]', 'datetime2(3)')                     AS czas_utc,
+    ev.value('(event/data/value/deadlock/victim-list/victimProcess/@id)[1]',
+             'varchar(50)')                                               AS ofiara,
+    ev.query('(event/data/value/deadlock)[1]')                            AS graf_deadlocka
+FROM zdarzenia
+ORDER BY czas_utc DESC;
+-- Kliknij XML w SSMS -> zapisz jako .xdl -> otworzy się graficzny graf.
+-- W grafie szukaj: obiektów i indeksów (keylock/pagelock), trybów blokad
+-- (S, U, X, RangeS-S, RangeI-N) oraz tekstu zapytań (inputbuf).
+GO
+
+/* Opcjonalnie: dedykowana sesja XE tylko na deadlocki, z dłuższą historią */
+IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'Deadlocki')
+    CREATE EVENT SESSION Deadlocki ON SERVER
+    ADD EVENT sqlserver.xml_deadlock_report
+    ADD TARGET package0.event_file
+        (SET filename = N'Deadlocki', max_file_size = 50, max_rollover_files = 10)
+    WITH (STARTUP_STATE = ON);
+GO
+-- ALTER EVENT SESSION Deadlocki ON SERVER STATE = START;
+
+
+/* =====================================================================
+   6. OBSŁUGA W KODZIE – RETRY NA BŁĄD 1205
+   ---------------------------------------------------------------------
+   Deadlocków nie da się wyeliminować w 100%. Kod (T-SQL lub aplikacja)
+   powinien ponowić transakcję ofiary – całą, od początku.
+   ===================================================================== */
+CREATE OR ALTER PROCEDURE dbo.PrzelewZRetry
+    @Z     INT,
+    @Do    INT,
+    @Kwota DECIMAL(12,2),
+    @MaxProb TINYINT = 3
+AS
+BEGIN
+    SET NOCOUNT, XACT_ABORT ON;
+    DECLARE @proba TINYINT = 1, @opoznienie DATETIME;
+
+    WHILE 1 = 1
+    BEGIN
+        BEGIN TRY
+            EXEC dbo.Przelew @Z = @Z, @Do = @Do, @Kwota = @Kwota;
+            RETURN 0;                                     -- sukces
+        END TRY
+        BEGIN CATCH
+            IF @@TRANCOUNT > 0 ROLLBACK;
+
+            IF ERROR_NUMBER() = 1205 AND @proba < @MaxProb
+            BEGIN
+                -- backoff z losowym rozrzutem: ok. 100 ms, 200 ms, 400 ms...
+                SET @opoznienie = DATEADD(MILLISECOND,
+                                  100 * POWER(2, @proba - 1) + ABS(CHECKSUM(NEWID())) % 100, 0);
+                WAITFOR DELAY @opoznienie;
+                SET @proba += 1;
+            END
+            ELSE
+                THROW;                                     -- inne błędy lub limit prób
+        END CATCH
+    END
+END
+GO
+
+/* Kto ma zostać ofiarą? Zadania wsadowe / raportowe mogą "ustępować"
+   transakcjom OLTP:                                                    */
+SET DEADLOCK_PRIORITY LOW;      -- LOW | NORMAL | HIGH | -10..10
+-- SET LOCK_TIMEOUT 5000;       -- nie usuwa deadlocków, ale ogranicza długie czekanie (błąd 1222)
+SET DEADLOCK_PRIORITY NORMAL;
+GO
+
+
+/* =====================================================================
+   7. SQL SERVER 2025: RCSI + ADR + OPTIMIZED LOCKING
+   ---------------------------------------------------------------------
+   * RCSI           – czytelnicy nie biorą blokad S (READ COMMITTED
+                      czyta ostatnią zatwierdzoną wersję wiersza).
+   * ADR            – wymagane przez optimized locking.
+   * Optimized locking (domyślnie WYŁĄCZONY w SQL Server 2025,
+     włączany per baza):
+       - TID locking: zamiast wielu blokad X na wierszach – jedna
+         blokada na ID transakcji; mniej pamięci, praktycznie brak
+         eskalacji blokad.
+       - LAQ (Lock After Qualification, tylko z RCSI): predykat
+         UPDATE/DELETE oceniany na zatwierdzonej wersji bez blokady U;
+         blokowany jest tylko wiersz, który faktycznie się kwalifikuje.
+   Co to daje: znika wiele deadlocków wynikających ze skanów
+   i eskalacji. Czego NIE daje: przykład 1 (odwrotna kolejność
+   modyfikacji tych samych wierszy) i deadlocki z jawnymi hintami
+   (UPDLOCK/HOLDLOCK/SERIALIZABLE) nadal są możliwe.
+   ===================================================================== */
+USE master;
+GO
+ALTER DATABASE DeadlockDemo SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;
+ALTER DATABASE DeadlockDemo SET ACCELERATED_DATABASE_RECOVERY = ON WITH ROLLBACK IMMEDIATE;
+ALTER DATABASE DeadlockDemo SET OPTIMIZED_LOCKING = ON WITH ROLLBACK IMMEDIATE;
+GO
+SELECT  name,
+        is_read_committed_snapshot_on,
+        is_accelerated_database_recovery_on,
+        DATABASEPROPERTYEX(name, 'IsOptimizedLockingOn') AS optimized_locking
+FROM sys.databases
+WHERE name = N'DeadlockDemo';
+GO
+/* Ćwiczenie dla kursantów:
+   - powtórz przykład 4 (najpierw przywróć indeks bez INCLUDE) – deadlock znika dzięki RCSI,
+   - powtórz przykład 1 – deadlock NADAL występuje,
+   - podejrzyj blokady w trakcie transakcji: */
+USE DeadlockDemo;
+GO
+SELECT request_session_id, resource_type, request_mode, request_status, COUNT(*) AS liczba
+FROM sys.dm_tran_locks
+WHERE resource_database_id = DB_ID()
+GROUP BY request_session_id, resource_type, request_mode, request_status
+ORDER BY request_session_id;
+GO
+
+/* Uwaga przy RCSI: kod typu "SELECT, a potem UPDATE na podstawie
+   odczytu" może teraz czytać wersję sprzed zmiany innej sesji.
+   Logikę "sprawdź i zmień" zapisuj atomowo (jak w 2b) albo z UPDLOCK. */
