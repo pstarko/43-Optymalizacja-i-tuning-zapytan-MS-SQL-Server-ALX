@@ -1,0 +1,145 @@
+--BATCH MODE
+
+/*
+Czym jest Batch Mode
+
+W SQL Server od dawna były dwa tryby przetwarzania zapytań:
+
+	Row Mode – operatorzy wykonujący operacje wiersz po wierszu (klasyczny tryb, CPU‑intensywny przy dużych zbiorach).
+	Batch Mode – operatorzy działają na całych paczkach wierszy naraz (np. batch = 900 wierszy), co znacząco redukuje koszty CPU.
+
+Początkowo Batch Mode był dostępny wyłącznie dla zapytań kolumnowych (Columnstore Index).
+Od SQL Server 2019, dzięki Batch Mode on Rowstore, 
+tryb ten może być używany również dla tradycyjnych tabel z indeksami wierszowymi (rowstore).
+
+SQL Server sam decyduje, czy użyć Batch Mode — na podstawie heurystyk i kosztów operatorskich.
+
+Dlaczego to działa szybciej?
+
+Mniej przełączeń CPU – zamiast przetwarzać 1 wiersz, przetwarza całą paczkę w jednej operacji.
+Lepsze wykorzystanie cache procesora – dane są obrabiane wektorowo.
+Zoptymalizowane operatory – sortowanie, agregacje, joiny.
+
+*/
+
+set statistics io on
+
+CREATE TABLE Sales (
+    SalesId BIGINT IDENTITY PRIMARY KEY,
+    ProductId INT,
+    Amount DECIMAL(10,2),
+    SaleDate DATE
+);
+
+INSERT INTO Sales (ProductId, Amount, SaleDate)
+SELECT TOP (5000000)
+    ABS(CHECKSUM(NEWID())) % 1000, 
+    RAND(CHECKSUM(NEWID())) * 1000,
+    DATEADD(DAY, -ABS(CHECKSUM(NEWID())) % 3650, GETDATE())
+FROM sys.all_objects a
+CROSS JOIN sys.all_objects b;
+
+--w Aggregate widać BATCH MODE
+SELECT ProductId, SUM(Amount) AS TotalAmount
+FROM Sales
+GROUP BY ProductId
+option (maxdop 1);
+
+--Testy
+SET STATISTICS TIME ON;
+SET STATISTICS IO ON;
+
+/*
+Table 'Sales'. Scan count 12, logical reads 29750
+  CPU time = 875 ms,  elapsed time = 168 ms.
+*/
+
+SELECT ProductId, SUM(Amount) AS TotalAmount
+FROM Sales
+GROUP BY ProductId;
+
+ALTER DATABASE SCOPED CONFIGURATION SET BATCH_MODE_ON_ROWSTORE = ON;
+
+/*
+Table 'Sales'. Scan count 12, logical reads 29750
+ CPU time = 2189 ms,  elapsed time = 274 ms.
+*/
+
+SELECT ProductId, SUM(Amount) AS TotalAmount
+FROM Sales
+GROUP BY ProductId;
+
+ALTER DATABASE SCOPED CONFIGURATION SET BATCH_MODE_ON_ROWSTORE = ON;
+
+SET STATISTICS TIME OFF;
+SET STATISTICS IO OFF;
+
+Drop table Sales
+
+
+--MEMORY GRANT FEEDBACK
+
+/*
+🔹 Problem, który rozwiązuje MGF
+W SQL Server każde zapytanie, które potrzebuje pamięci (np. do sortowania, agregacji, joinów, hash table), 
+dostaje tzw. Memory Grant – ilość RAM‑u przydzielona przez optymalizator.
+To przydzielenie bazuje na szacunkach kardynalności. Jeśli te szacunki są błędne, dzieją się dwie rzeczy:
+
+Zbyt mało pamięci (undergrant)
+	→ SQL Server musi pisać dane na dysk (tzw. spills to tempdb) → zapytanie mocno zwalnia.
+Za dużo pamięci (overgrant)
+	→ zapytanie działa, ale marnuje RAM → inne procesy mogą nie dostać wystarczającej pamięci.
+	
+🔹 Jak działa Memory Grant Feedback
+MGF uczy się na podstawie poprzednich wykonań zapytania:
+
+	- Jeśli grant okazał się za duży – następne wykonanie dostanie mniej pamięci.
+	- Jeśli grant był za mały (wystąpiły spills) – przy następnym uruchomieniu zapytania dostanie więcej pamięci.
+
+Dzięki temu kolejne uruchomienia tego samego planu są bardziej zoptymalizowane pamięciowo.
+*/
+set statistics io on
+
+drop table Orders
+
+CREATE TABLE Orders (
+    OrderId BIGINT IDENTITY PRIMARY KEY,
+    CustomerId INT,
+    Amount DECIMAL(10,2),
+    OrderDate DATE
+);
+
+-- Wstawmy dużo danych
+INSERT INTO Orders (CustomerId, Amount, OrderDate)
+SELECT TOP (2000000)
+    ABS(CHECKSUM(NEWID())) % 10000, 
+    RAND(CHECKSUM(NEWID())) * 500,
+    DATEADD(DAY, -ABS(CHECKSUM(NEWID())) % 3650, GETDATE())
+FROM sys.all_objects a
+CROSS JOIN sys.all_objects b;
+
+--Uruchamiamy zapytanie z sortowaniem (kosztowne dla RAM):
+SELECT CustomerId, SUM(Amount) AS TotalAmount
+FROM Orders
+GROUP BY CustomerId
+ORDER BY TotalAmount DESC
+option (maxdop 1);
+
+
+/*
+Pierwsze wykonanie – optymalizator zrobi Memory Grant Estimate np. 120 MB.
+	Jeśli to za mało → zobaczysz w planie Spill to tempdb.
+	Jeżeli za dużo → w planie będzie, że korzysta tylko ułamek przydzielonej pamięci.
+	W Execution Plan (Actual Plan → Properties → MemoryGrantInfo) 
+	zobaczysz: IsMemoryGrantFeedbackAdjusted = NoFirstExecution
+
+*/
+
+--Drugie wykonanie
+SELECT CustomerId, SUM(Amount) AS TotalAmount
+FROM Orders
+GROUP BY CustomerId
+ORDER BY TotalAmount DESC;
+--Memory grant: 38MB
+
+
