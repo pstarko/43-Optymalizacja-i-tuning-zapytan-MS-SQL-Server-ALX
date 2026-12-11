@@ -1,0 +1,66 @@
+--Statystyki
+
+CREATE CLUSTERED INDEX IDX_CL_AllData_ID ON AllData (ID)
+GO
+
+CREATE NONCLUSTERED INDEX IDX_NCL_AllData_Country ON AllData (Country)
+GO
+
+SELECT * FROM sys.stats 
+WHERE object_id = object_id('AllData')
+ORDER BY name
+
+DBCC SHOW_STATISTICS ('AllData', IDX_NCL_AllData_Country)
+
+DBCC SHOW_STATISTICS ('AllData', City)
+
+SELECT * FROM AllData WHERE City = 'London'
+
+DBCC SHOW_STATISTICS ('AllData', [_WA_Sys_0000000E_2724C5F0])
+
+/*
+	Nazwa statystyk tworzonych automatycznie
+
+	_WA_Sys_0000000F_4AD81681 => wa_sys znaczy, że automatycznie, 
+	potem 16tkowo identyfikator kolumny i potem identyfikator obiektu
+	id kolumny | object_id w hex 
+
+*/
+
+
+SELECT 
+	column_id, CONVERT(VARBINARY(8), column_id) AS hex_column_id, 
+	object_id, CONVERT(VARBINARY(8), object_id) AS hex_object_id, 
+*
+FROM sys.columns 
+WHERE object_id = OBJECT_ID('AllData') 
+	AND name = 'City' --14 kolumna z kolei
+
+
+/*
+	Rows VS Rows Sampled
+*/
+
+SELECT * FROM sys.stats WHERE object_id = object_id('Person.Person')
+
+DBCC SHOW_STATISTICS ('Person.Person', [stat_Person_Firstname])
+
+select
+	firstname
+	from Person.Person
+where FirstName = 'Aaron'
+
+sp_spaceused 'Person.Person'
+
+CREATE STATISTICS stat_Person_Firstname2
+ON Person.Person (Firstname)
+
+DBCC SHOW_STATISTICS ('Person.Person', [stat_Person_Firstname3])
+
+CREATE STATISTICS stat_Person_Firstname3
+ON Person.Person (Firstname)  
+WITH FULLSCAN
+
+
+
+
