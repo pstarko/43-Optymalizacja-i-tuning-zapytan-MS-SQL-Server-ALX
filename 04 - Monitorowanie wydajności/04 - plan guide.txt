@@ -1,0 +1,42 @@
+--Plan guide
+
+dbcc freeproccache 
+
+CREATE CLUSTERED INDEX IDX_CL_AllData_ID ON AllData (ID)
+GO
+
+CREATE NONCLUSTERED INDEX IDX_NCL_AllData_City ON AllData (City)
+GO
+
+SELECT * from AllData where City = 'Dresden'
+SELECT * from AllData where City = 'Paris'
+
+CREATE OR ALTER PROC GetCity @City varchar(100)
+AS
+	SELECT * from AllData where City = @City
+GO
+
+EXEC GetCity 'Dresden'
+
+EXEC GetCity 'Paris'
+
+
+-- "jezeli natrafisz na tego typu zapytanie... uzyj takiego parametru..."
+sp_create_plan_guide   
+@name = N'Guide1',  
+@stmt = N'SELECT * from AllData where City = @City',  
+@type = N'OBJECT',  
+@module_or_batch = N'dbo.GetCity',  
+@params = NULL,  
+@hints = N'OPTION (OPTIMIZE FOR (@City = ''Paris''))';  
+
+
+-- lista plan guides
+SELECT *FROM sys.plan_guides
+
+EXEC GetCity 'Dresden' WITH RECOMPILE
+EXEC GetCity 'Paris' WITH RECOMPILE
+
+EXEC sp_control_plan_guide N'DROP', N'Guide1'; 
+
+-- https://learn.microsoft.com/en-us/sql/relational-databases/performance/plan-guides?view=sql-server-ver16
